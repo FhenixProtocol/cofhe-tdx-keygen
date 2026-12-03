@@ -94,10 +94,22 @@ resource "google_project_iam_member" "confidential_workload" {
 # just objectCreator) so a run can overwrite the object; bucket versioning (owned
 # by the bucket, not managed here) retains history. The bucket itself is NOT
 # created here — it is cofhe's existing bucket in this project.
+#
+# CONDITION-SCOPED to the public-material prefix, for the same reason as the
+# consumer grant below: objectAdmin includes objects.get, and the bucket is
+# shared, so it can hold objects the writer must not read. The VM only uploads
+# under the prefix and never lists or reads, so the condition costs the ceremony
+# nothing.
 resource "google_storage_bucket_iam_member" "public_writer" {
   bucket = local.public_bucket
   role   = "roles/storage.objectAdmin"
   member = "serviceAccount:${google_service_account.compute.email}"
+
+  condition {
+    title       = "public-material-write"
+    description = "write only the published public material prefix"
+    expression  = "resource.name.startsWith(\"projects/_/buckets/${local.public_bucket}/objects/${local.public_prefix}/\")"
+  }
 }
 
 # Read grant for the CONSUMER compute SAs (teecryptor / zee-k) so their reader VMs
@@ -108,10 +120,10 @@ resource "google_storage_bucket_iam_member" "public_writer" {
 # public bucket (e.g. testnet's fhenix-testnet-v2).
 #
 # The grant is CONDITION-SCOPED to the public-material prefix, never bucket-wide.
-# On testnet the public bucket also holds the plaintext source keyset (the import
-# ceremony's `keys/versionized`); a bucket-wide objectViewer would let a consumer
-# read the full key and defeat the threshold split. The condition confines the
-# read to `${public_prefix}/` so only the published public material is reachable.
+# The bucket is shared, so a bucket-wide objectViewer would reach whatever else
+# lands in it. The condition confines the read to `${public_prefix}/` so only the
+# published public material is reachable. The condition description below is
+# kept as is on purpose: editing it re-creates the live binding.
 resource "google_storage_bucket_iam_member" "public_material_reader" {
   for_each = toset(var.public_material_readers)
   bucket   = local.public_bucket
