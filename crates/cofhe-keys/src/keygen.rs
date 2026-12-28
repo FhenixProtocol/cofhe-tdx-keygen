@@ -102,7 +102,7 @@ fn self_test_coherent(client_key: &ClientKey, public_key: &CompactPublicKey) -> 
 }
 
 /// Production FHE parameters. They must match the rest of the network exactly.
-fn fhe_config() -> tfhe::Config {
+pub fn fhe_config() -> tfhe::Config {
     ConfigBuilder::with_custom_parameters(PARAM_MESSAGE_2_CARRY_2_KS_PBS)
         .use_dedicated_compact_public_key_parameters((CPK_PARAMS, CASTING_PARAMS))
         .build()

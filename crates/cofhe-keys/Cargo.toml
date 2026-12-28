@@ -13,6 +13,10 @@ publish = false
 name = "cofhe_keys"
 path = "src/lib.rs"
 
+[[example]]
+name = "export_lwe_params"
+required-features = ["writer"]
+
 [features]
 # `writer` is the in-enclave keygen write path (keygen, serialization, write-side
 # gcs/secrets, tfhe); `reader` is the consumer read path (reader — fetch shares +
