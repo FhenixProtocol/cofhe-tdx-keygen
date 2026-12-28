@@ -1,0 +1,101 @@
+name: Lattice security
+
+# Estimates the bit security of the FHE parameters that keygen uses.
+# A pull request uses a fixed estimator commit, so its result changes only with
+# the parameters. The weekly run uses the latest estimator, to learn of new attacks.
+on:
+  pull_request:
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - crates/cofhe-keys/Cargo.toml
+      - crates/cofhe-keys/src/keygen.rs
+      - crates/cofhe-keys/examples/export_lwe_params.rs
+      - scripts/check-lattice-security.py
+      - .github/workflows/lattice-security.yml
+  schedule:
+    - cron: "0 11 * * 0"
+      timezone: Asia/Jerusalem
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The commit that tfhe-rs uses to check its own parameters.
+  PINNED_ESTIMATOR: 352ddaf4a288a0543f5d9eb588d2f89c7acec463
+  SAGE_IMAGE: sagemath/sagemath:10.8@sha256:e2e4747b0e1ea8753a9cb5a399314a8b2c25fcefaf69ba85b22ee075829d09ea
+
+jobs:
+  estimate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      warned: ${{ steps.estimate.outputs.warned }}
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+
+      # An empty ref selects the latest commit of the default branch.
+      - name: Checkout lattice-estimator
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          repository: malb/lattice-estimator
+          ref: ${{ github.event_name == 'pull_request' && env.PINNED_ESTIMATOR || '' }}
+          path: lattice-estimator
+          persist-credentials: false
+
+      - name: Print the estimator commit
+        run: git -C lattice-estimator log -1 --format='lattice-estimator %H (%cs)'
+
+      - name: Install toolchain
+        run: rustup show
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@f13886b937689c021905a6b90929199931d60db1 # v2.8.1
+
+      - name: Export parameters
+        run: |
+          cargo run --locked -p cofhe-keys --example export_lwe_params > lwe_params.py
+          cat lwe_params.py
+
+      # The weekly estimator commit is not reviewed. So it runs with no network, no
+      # secrets, no token and read-only mounts.
+      - name: Estimate security
+        id: estimate
+        run: |
+          set -o pipefail
+          docker run --rm --network none \
+            -v "$PWD/lattice-estimator:/estimator:ro" \
+            -v "$PWD/scripts/check-lattice-security.py:/check.py:ro" \
+            -v "$PWD/lwe_params.py:/lwe_params.py:ro" \
+            -e PYTHONPATH=/estimator \
+            "$SAGE_IMAGE" sage -python /check.py /lwe_params.py | tee result.txt
+          if grep -q '^WARN ' result.txt; then
+            echo "warned=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  notify:
+    needs: estimate
+    if: >-
+      always() && github.event_name == 'schedule' &&
+      (needs.estimate.result != 'success' || needs.estimate.outputs.warned == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Send Slack message
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_SECURITY_WEBHOOK_URL }}
+          RESULT: ${{ needs.estimate.result != 'success' && 'failed' || 'passed, but a parameter set is under 132 bits' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$SLACK_WEBHOOK_URL" ]; then
+            echo "::warning::Slack message skipped: SLACK_SECURITY_WEBHOOK_URL is not set"
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 30 --retry 3 -H 'Content-Type: application/json' \
+            -d "{\"text\": \"The weekly FHE parameter security check $RESULT: $RUN_URL\"}" \
+            "$SLACK_WEBHOOK_URL"
