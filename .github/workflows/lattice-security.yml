@@ -14,7 +14,8 @@ on:
       - scripts/check-lattice-security.py
       - .github/workflows/lattice-security.yml
   schedule:
-    - cron: "17 6 * * 1"
+    - cron: "0 11 * * 0"
+      timezone: Asia/Jerusalem
   workflow_dispatch:
 
 permissions:
@@ -30,6 +31,8 @@ jobs:
   estimate:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      warned: ${{ steps.estimate.outputs.warned }}
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
@@ -61,17 +64,24 @@ jobs:
       # The weekly estimator commit is not reviewed. So it runs with no network, no
       # secrets, no token and read-only mounts.
       - name: Estimate security
+        id: estimate
         run: |
+          set -o pipefail
           docker run --rm --network none \
             -v "$PWD/lattice-estimator:/estimator:ro" \
             -v "$PWD/scripts/check-lattice-security.py:/check.py:ro" \
             -v "$PWD/lwe_params.py:/lwe_params.py:ro" \
             -e PYTHONPATH=/estimator \
-            "$SAGE_IMAGE" sage -python /check.py /lwe_params.py
+            "$SAGE_IMAGE" sage -python /check.py /lwe_params.py | tee result.txt
+          if grep -q '^WARN ' result.txt; then
+            echo "warned=true" >> "$GITHUB_OUTPUT"
+          fi
 
   notify:
     needs: estimate
-    if: always() && github.event_name == 'schedule' && needs.estimate.result != 'success'
+    if: >-
+      always() && github.event_name == 'schedule' &&
+      (needs.estimate.result != 'success' || needs.estimate.outputs.warned == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -79,6 +89,7 @@ jobs:
       - name: Send Slack message
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_SECURITY_WEBHOOK_URL }}
+          RESULT: ${{ needs.estimate.result != 'success' && 'failed' || 'passed, but a parameter set is under 132 bits' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [ -z "$SLACK_WEBHOOK_URL" ]; then
@@ -86,5 +97,5 @@ jobs:
             exit 0
           fi
           curl --fail --silent --show-error --max-time 30 --retry 3 -H 'Content-Type: application/json' \
-            -d "{\"text\": \"The weekly FHE parameter security check failed: $RUN_URL\"}" \
+            -d "{\"text\": \"The weekly FHE parameter security check $RESULT: $RUN_URL\"}" \
             "$SLACK_WEBHOOK_URL"
