@@ -17,7 +17,7 @@
 # needed GLIBC_2.38, and the debian12 runtime (glibc 2.36) refused to load it.
 # So name the release in the tag. scripts/check-image-boots.sh runs the built
 # image in CI and before every release attestation.
-FROM rust:1.94-slim-bookworm@sha256:cf9dd0ec73e75f827fe59123fff9dc65af1a1c8363c3c31ee8d7f8ad0b6a5fb2 AS build
+FROM rust:1.94-slim-trixie@sha256:cf09adf8c3ebaba10779e5c23ff7fe4df4cccdab8a91f199b0c142c53fef3e1a AS build
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
@@ -28,7 +28,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked --bin keygen --no-default-features && \
     cp target/release/keygen /keygen
 
-FROM gcr.io/distroless/cc-debian12@sha256:d703b626ba455c4e6c6fbe5f36e6f427c85d51445598d564652a2f334179f96e
+FROM gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a
 COPY --from=build /keygen /keygen
 # Only the baked-environment selector (ENV) and log level (RUST_LOG) may be
 # overridden by an operator. The partner set + write audiences, N/T, the secret
